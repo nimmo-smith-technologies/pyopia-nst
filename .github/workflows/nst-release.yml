@@ -76,7 +76,8 @@ jobs:
             git log --merges --first-parent --format='- %s' origin/main.."$GITHUB_SHA"
             echo
             echo "Docker image: ${IMAGE}:${GITHUB_REF_NAME}"
-            echo "Wheel and sdist are attached. The package is pyopia-nst and the import name is pyopia."
+            echo "Wheel, sdist and SHA256SUMS are attached. The package is pyopia-nst and the import name is pyopia."
           } > notes.md
+          (cd dist && sha256sum * > SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "$GITHUB_REF_NAME" --notes-file notes.md
