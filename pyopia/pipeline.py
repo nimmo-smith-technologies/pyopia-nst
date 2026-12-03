@@ -291,6 +291,10 @@ class Data(TypedDict):
     '''List of images making up the background (either static or moving)
     Obtained from :class:`pyopia.background.CorrectBackgroundAccurate`
     '''
+    bgsum: int
+    '''Sum of the 8-bit frames in :attr:`pyopia.pipeline.Data.bgstack`, present when the stack holds 8-bit frames
+    Obtained from :class:`pyopia.background.CorrectBackgroundAccurate`
+    '''
     imbg: float
     '''Background image that can be used to correct :attr:`pyopia.pipeline.Data.imraw`
     and calcaulte :attr:`pyopia.pipeline.Data.im_corrected`

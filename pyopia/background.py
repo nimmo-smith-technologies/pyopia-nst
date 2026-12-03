@@ -95,6 +95,59 @@ def shift_bgstack_fast(bgstack, imbg, imnew):
     return bgstack, imbg
 
 
+def to_uint8_frame(im, block_rows=256):
+    '''
+    Return an image as 8-bit integers if it holds 8-bit values scaled to 0-1, otherwise None
+
+    Parameters
+    -----------
+    im : array
+        image, for example float64 from an 8-bit file divided by 255
+    block_rows : int
+        rows checked at a time, which bounds the size of the temporary arrays
+
+    Returns
+    -------
+    frame : uint8 or None
+        the image times 255, if dividing it by 255 gives back exactly `im`
+    '''
+    if np.asarray(im).dtype.kind != 'f':  # integer images are not scaled to 0-1 (and 0/1 images would pass the test below)
+        return None
+    frame = np.empty(np.shape(im), dtype=np.uint8)
+    for start in range(0, len(im), block_rows):
+        block = np.rint(im[start:start + block_rows] * 255)
+        if not (block.min() >= 0 and block.max() <= 255 and np.array_equal(block / 255, im[start:start + block_rows])):
+            return None
+        frame[start:start + block_rows] = block
+    return frame
+
+
+def shift_bgstack_compact(bgstack, bgsum, frame):
+    '''
+    Shifts a stack of 8-bit frames by popping the oldest and adding a new frame, keeping an exact running sum
+
+    Parameters
+    -----------
+    bgstack : list
+        list of 8-bit frames in the background stack
+    bgsum : array
+        sum of the frames in the stack, changed in place
+    frame : uint8
+        new frame to be added to the stack
+
+    Returns
+    -------
+    bgstack : list
+        updated list of frames
+    imbg : float64
+        background image, the mean of the frames scaled to 0-1
+    '''
+    bgsum -= bgstack.pop(0)
+    bgsum += frame
+    bgstack.append(frame)
+    return bgstack, bgsum / (255.0 * len(bgstack))
+
+
 def correct_im_accurate(imbg, imraw, divide_bg=False):
     '''
     Corrects raw image by subtracting or dividing the background and scaling the output
@@ -269,6 +322,13 @@ class CorrectBackgroundAccurate():
 
     If you do not want to do background correction, leave this step out of the pipeline.
     Then you could use :class:`pyopia.pipeline.CorrectBackgroundNone` if you need to instead.
+
+    Notes
+    -----
+    Images that hold 8-bit values scaled to 0-1 are kept in `bgstack` as 8-bit frames, with their exact sum in `bgsum`, and
+    the background is the mean of the frames. This takes about an eighth of the memory of float64 images, and gives the same
+    background as the mean of the float64 images to within rounding (about 1e-16). Other images are kept as they are.
+    For these images 'accurate' and 'fast' are the same exact running mean.
     '''
 
     def __init__(self, bgshift_function='pass', average_window=1, image_source='imraw', divide_bg=False):
@@ -281,11 +341,26 @@ class CorrectBackgroundAccurate():
         '''Add one layer to the background stack from the raw image in data pipeline, and update the background image.'''
         if 'bgstack' not in data:
             data['bgstack'] = []
+        if 'bgsum' in data and not (data['bgstack'] and data['bgstack'][0].dtype == np.uint8):
+            del data['bgsum']  # the stack was emptied or replaced from outside, so the sum no longer belongs to it
 
         init_complete = True
         if len(data['bgstack']) < self.average_window:
-            data['bgstack'].append(data[self.image_source])
-            data['imbg'] = np.mean(data['bgstack'], axis=0)
+            im = data[self.image_source]
+            # 8-bit images are kept as 8-bit frames with their exact sum; others are kept as they are
+            frame = to_uint8_frame(im) if (len(data['bgstack']) == 0 or 'bgsum' in data) else None
+            if frame is not None:
+                if 'bgsum' not in data:
+                    sum_type = np.uint16 if self.average_window * 255 <= np.iinfo(np.uint16).max else np.uint32
+                    data['bgsum'] = np.zeros(frame.shape, dtype=sum_type)
+                data['bgsum'] += frame
+                data['bgstack'].append(frame)
+                data['imbg'] = data['bgsum'] / (255.0 * len(data['bgstack']))
+            elif 'bgsum' in data:
+                raise ValueError('The background stack holds 8-bit frames, but the image is not 8-bit')
+            else:
+                data['bgstack'].append(im)
+                data['imbg'] = np.mean(data['bgstack'], axis=0)
             init_complete = False
 
         return init_complete
@@ -301,6 +376,13 @@ class CorrectBackgroundAccurate():
             return data
 
         data['im_corrected'] = correct_im_accurate(data['imbg'], data[self.image_source], divide_bg=self.divide_bg)
+
+        if 'bgsum' in data and self.bgshift_function != 'pass':
+            frame = to_uint8_frame(data[self.image_source])
+            if frame is None:
+                raise ValueError('The background stack holds 8-bit frames, but the image is not 8-bit')
+            data['bgstack'], data['imbg'] = shift_bgstack_compact(data['bgstack'], data['bgsum'], frame)
+            return data
 
         match self.bgshift_function:
             case 'pass':
