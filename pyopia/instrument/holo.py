@@ -490,12 +490,31 @@ def find_focus_imax(im_stack, bbox, increase_depth_of_field):
     focus = np.sum(roi, axis=(1, 2))
     ifocus = np.argmax(focus)
 
-    if increase_depth_of_field:
-        im_focus = np.max(roi[np.max([ifocus-1, 0]):np.min([ifocus+2, roi.shape[0]])], axis=0)
-    else:
-        im_focus = roi[ifocus]
+    return focussed_roi(roi, ifocus, increase_depth_of_field), ifocus
 
-    return im_focus, ifocus
+
+def focussed_roi(roi, ifocus, increase_depth_of_field):
+    '''intensity of a stack region at its focus plane
+
+    Parameters
+    ----------
+    roi : nparray
+        region of the image stack, shape (planes, rows, columns)
+
+    ifocus : int
+        index through stack of the focus plane
+
+    increase_depth_of_field : bool
+        set to True to use max values from planes either side of the focus plane
+
+    Returns
+    -------
+    im : image
+        intensity of the region at the focus plane (or its maximum over adjacent planes if increase_depth_of_field is True)
+    '''
+    if increase_depth_of_field:
+        return np.max(roi[np.max([ifocus-1, 0]):np.min([ifocus+2, roi.shape[0]])], axis=0)
+    return roi[ifocus]
 
 
 # Pixels (planes x rows x columns) of a box whose edge magnitude is held at once
@@ -532,7 +551,7 @@ def sobel_stack(im_stack):
 
 def find_focus_sobel(im_stack, bbox, increase_depth_of_field):
     '''finds and returns the focussed image for the bbox region within im_stack
-    using edge magnitude of bbox area
+    choosing the focus plane by the edge magnitude of bbox area
 
     Parameters
     ----------
@@ -548,7 +567,7 @@ def find_focus_sobel(im_stack, bbox, increase_depth_of_field):
     Returns
     -------
     im : image
-        sobel edge magnitude of the bbox region at the focus plane
+        intensity of the bbox region at the focus plane
         (or its maximum over adjacent planes if increase_depth_of_field is True)
 
     ifocus: int
@@ -563,12 +582,7 @@ def find_focus_sobel(im_stack, bbox, increase_depth_of_field):
                             for start in range(0, n_planes, chunk)])
     ifocus = np.argmax(focus)
 
-    if increase_depth_of_field:
-        im_focus = np.max(sobel_stack(im_bbox[np.max([ifocus-1, 0]):np.min([ifocus+2, n_planes])]), axis=0)
-    else:
-        im_focus = sobel_stack(im_bbox[ifocus:ifocus + 1])[0]
-
-    return im_focus, ifocus
+    return focussed_roi(im_bbox, ifocus, increase_depth_of_field), ifocus
 
 
 class Focus():
