@@ -295,6 +295,10 @@ class Data(TypedDict):
     '''Sum of the 8-bit frames in :attr:`pyopia.pipeline.Data.bgstack`, present when the stack holds 8-bit frames
     Obtained from :class:`pyopia.background.CorrectBackgroundAccurate`
     '''
+    bgcentred: dict
+    '''File list, position of each file in it, and loaded neighbouring frames kept between images
+    Obtained from :class:`pyopia.background.CorrectBackgroundCentred`
+    '''
     imbg: float
     '''Background image that can be used to correct :attr:`pyopia.pipeline.Data.imraw`
     and calcaulte :attr:`pyopia.pipeline.Data.im_corrected`

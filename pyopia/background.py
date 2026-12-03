@@ -466,7 +466,8 @@ class CorrectBackgroundCentred():
 
     Notes
     -----
-    8-bit images are kept as 8-bit frames, as in :class:`CorrectBackgroundAccurate`.
+    8-bit images are kept as 8-bit frames, as in :class:`CorrectBackgroundAccurate`. The file list and the loaded neighbours
+    are kept in `bgcentred` in the pipeline data between images.
     '''
 
     def __init__(self, load_function, average_window=5, image_source='imraw', divide_bg=False):
@@ -477,39 +478,40 @@ class CorrectBackgroundCentred():
         self.average_window = average_window
         self.image_source = image_source
         self.divide_bg = divide_bg
-        self.files = None
-        self.cache = {}  # position in the file list -> frame, or None if the file could not be read
 
-    def neighbour(self, position):
-        if position not in self.cache:
+    def neighbour(self, state, position):
+        cache = state['cache']
+        if position not in cache:
             try:
-                im = self.load_function(self.files[position])
+                im = self.load_function(state['files'][position])
                 frame = to_uint8_frame(im)
-                self.cache[position] = im if frame is None else frame
+                cache[position] = im if frame is None else frame
             except Exception as e:  # noqa: BLE001 - an unreadable neighbour is left out of the background
-                logging.warning(f'Not used in the background: {self.files[position]}: {type(e).__name__}: {e}')
-                self.cache[position] = None
-        return self.cache[position]
+                logging.warning(f"Not used in the background: {state['files'][position]}: {type(e).__name__}: {e}")
+                cache[position] = None
+        return cache[position]
 
     def __call__(self, data):
-        if self.files is None:
-            self.files = sorted(glob(data['raw_files']))
-            self.position = {f: i for i, f in enumerate(self.files)}
-        if data['filename'] not in self.position:
+        # The pipeline makes a new step object for every image, so what is kept between images is kept in the data
+        if 'bgcentred' not in data:
+            files = sorted(glob(data['raw_files']))
+            data['bgcentred'] = {'files': files, 'position': {f: i for i, f in enumerate(files)}, 'cache': {}}
+        state = data['bgcentred']
+        if data['filename'] not in state['position']:
             raise ValueError(f"{data['filename']} is not in the file list of general.raw_files")
-        index = self.position[data['filename']]
+        index = state['position'][data['filename']]
 
         window = []
-        for j in nearest_either_side(index, len(self.files)):
-            frame = self.neighbour(j)
+        for j in nearest_either_side(index, len(state['files'])):
+            frame = self.neighbour(state, j)
             if frame is not None:
                 window.append(frame)
                 if len(window) == self.average_window:
                     break
         if not window:
             raise ValueError('CorrectBackgroundCentred found no readable neighbouring image')
-        for j in [j for j in self.cache if j < index - self.average_window]:
-            del self.cache[j]  # no later image needs it
+        for j in [j for j in state['cache'] if j < index - self.average_window]:
+            del state['cache'][j]  # no later image needs it
 
         if all(f.dtype == np.uint8 for f in window):
             total = np.zeros(window[0].shape, dtype=np.uint32)
