@@ -287,6 +287,10 @@ class Data(TypedDict):
     im_minimum: float
     '''A 2-d flattened RGB image representing the minmum intensity of all channels
     Obtained from e.g. :class:`pyopia.instrument.silcam.ImagePrep`'''
+    bgcentred: dict
+    '''File list, position of each file in it, and loaded neighbouring frames kept between images
+    Obtained from :class:`pyopia.background.CorrectBackgroundCentred`
+    '''
     bgstack: float
     '''List of images making up the background (either static or moving)
     Obtained from :class:`pyopia.background.CorrectBackgroundAccurate`
@@ -294,10 +298,6 @@ class Data(TypedDict):
     bgsum: int
     '''Sum of the 8-bit frames in :attr:`pyopia.pipeline.Data.bgstack`, present when the stack holds 8-bit frames
     Obtained from :class:`pyopia.background.CorrectBackgroundAccurate`
-    '''
-    bgcentred: dict
-    '''File list, position of each file in it, and loaded neighbouring frames kept between images
-    Obtained from :class:`pyopia.background.CorrectBackgroundCentred`
     '''
     imbg: float
     '''Background image that can be used to correct :attr:`pyopia.pipeline.Data.imraw`
