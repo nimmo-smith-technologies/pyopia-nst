@@ -58,8 +58,11 @@ WORKDIR /workspace
 # at the tagged commit. 
 COPY --chown=pyopia:pyopia . .
 
+# torch first, from the CPU-only index: the default Linux wheel depends on
+# CUDA libraries that the image has no use for.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system ".[classification-torch,classification]"
+    uv pip install --system --index-url https://download.pytorch.org/whl/cpu torch \
+    && uv pip install --system ".[classification-torch,classification]"
 
 USER pyopia
 
