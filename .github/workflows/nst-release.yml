@@ -129,12 +129,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 - origin/main "$GITHUB_SHA" > changes.md <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          base, tip = sys.argv[1:3]
+          log = subprocess.run(['git', 'log', '--merges', '--first-parent', '--reverse', '--format=%s%x1f%b%x1e', f'{base}..{tip}'],
+                               capture_output=True, text=True, check=True).stdout
+          titles = {'nst': 'NST build', 'add': 'New', 'change': 'Changed', 'fix': 'Fixed', 'remove': 'Removed', 'docs': 'Documentation'}
+          groups = {key: [] for key in titles}
+          for record in log.split('\x1e'):
+              subject, _, body = record.strip().partition('\x1f')
+              merged = re.fullmatch(r'Merge (\S+) into nst-release', subject)
+              if merged:
+                  kind = re.match(r'feature/(add|change|fix|remove|docs)-', merged[1])
+                  groups[kind[1] if kind else 'nst'].append(body.strip() or merged[1])
+          for key, title in titles.items():
+              if groups[key]:
+                  print(f'\n### {title}')
+                  for line in groups[key]:
+                      print(f'- {line}')
+          PY
           upstream=${GITHUB_REF_NAME%.*}
           {
             echo "PyOPIA NST build of upstream PyOPIA ${upstream}."
-            echo
-            echo "Included on top of upstream:"
-            git log --merges --first-parent --format='- %s' origin/main.."$GITHUB_SHA"
+            cat changes.md
             echo
             echo "Docker image (linux/amd64 and linux/arm64): ${IMAGE}:${GITHUB_REF_NAME}"
             echo "Wheel, sdist and SHA256SUMS are attached. The package is pyopia-nst and the import name is pyopia."
