@@ -17,8 +17,8 @@ env:
   IMAGE: ghcr.io/nimmo-smith-technologies/pyopia-nst
 
 jobs:
-  release:
-    name: Build image and publish release
+  check:
+    name: Check the tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,11 +42,21 @@ jobs:
             exit 1
           fi
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.1.0
+  image:
+    name: Build image (${{ matrix.platform }})
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Build wheel and sdist
-        run: uv build
+      - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -55,14 +65,65 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.ref_name }}
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Save the digest
+        run: |
+          mkdir digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "digests/${digest#sha256:}"
+          echo "${{ matrix.platform }} ${digest}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ strategy.job-index }}
+          path: digests/*
+          if-no-files-found: error
+
+  release:
+    name: Merge images and publish release
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.1.0
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the image index
+        run: |
+          test "$(ls digests | wc -l)" -eq 2
+          docker buildx imagetools create \
+            -t "${IMAGE}:latest" -t "${IMAGE}:${GITHUB_REF_NAME}" \
+            $(printf "${IMAGE}@sha256:%s " $(ls digests))
+          docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}"
 
       - name: Create GitHub release
         env:
@@ -75,7 +136,7 @@ jobs:
             echo "Included on top of upstream:"
             git log --merges --first-parent --format='- %s' origin/main.."$GITHUB_SHA"
             echo
-            echo "Docker image: ${IMAGE}:${GITHUB_REF_NAME}"
+            echo "Docker image (linux/amd64 and linux/arm64): ${IMAGE}:${GITHUB_REF_NAME}"
             echo "Wheel, sdist and SHA256SUMS are attached. The package is pyopia-nst and the import name is pyopia."
           } > notes.md
           (cd dist && sha256sum * > SHA256SUMS)
