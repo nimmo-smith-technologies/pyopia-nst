@@ -64,7 +64,7 @@ git switch -c feature/my-change origin/main
 git push -u origin feature/my-change
 ```
 
-The pull request goes to SINTEF/pyopia when the change is ready. To ship it earlier through this fork, add `feature/my-change` to `nst-release.conf` on `nst-ops` and cut a release.
+The pull request goes to SINTEF/pyopia when the change is ready. To ship it earlier through this fork, add `feature/my-change | one-line summary` to `nst-release.conf` on `nst-ops` and cut a release.
 
 ### Cutting a release (maintainers)
 
@@ -76,6 +76,6 @@ git tag 2.19.0.1 origin/nst-release
 git push origin 2.19.0.1
 ```
 
-The script resets `nst-release` to `main`, merges each branch in `nst-release.conf` in order, and ends with a commit that sets `__version__`. The first three parts of the version must match the upstream version on `main`. If merging a branch conflicts in anything but the version line, the script stops and says where. Without `--push` it builds the branch locally so it can be inspected.
+The script resets `nst-release` to `main`, merges each branch in `nst-release.conf` in order, and ends with a commit that sets `__version__`. The first three parts of the version must match the upstream version on `main`. If merging a branch conflicts in anything but the version line, the script stops and says where. Each line of `nst-release.conf` is `branch | one-line summary`. The summary becomes the body of that branch's merge commit and appears in the release notes. Without `--push` it builds the branch locally so it can be inspected.
 
-Pushing a four-part tag starts the workflow `NST release (image and GitHub release)`. It checks that the tag equals `__version__`, that the package is named `pyopia-nst` and that the tagged commit is on `nst-release`. Then it builds the wheel and sdist, pushes the image to `ghcr.io/nimmo-smith-technologies/pyopia-nst` as both the tag and `latest`, and creates a GitHub release with the wheel and sdist attached. The version has four dotted parts because Docker tags cannot contain `+`.
+Pushing a four-part tag starts the workflow `NST release (image and GitHub release)`. It checks that the tag equals `__version__`, that the package is named `pyopia-nst` and that the tagged commit is on `nst-release`. Then it builds the wheel and sdist, pushes the image (linux/amd64 and linux/arm64) to `ghcr.io/nimmo-smith-technologies/pyopia-nst` as both the tag and `latest`, and creates a GitHub release with the wheel, sdist and `SHA256SUMS` attached. The release notes list each branch's summary, grouped as New, Changed, Fixed, Removed or Documentation by the type in the branch name; `nst-patches` is listed first under NST build. The version has four dotted parts because Docker tags cannot contain `+`.

@@ -36,11 +36,15 @@ git worktree add -q -B nst-release "$work" origin/main
 
 git_w() { git -C "$work" "$@"; }
 
-while IFS= read -r branch; do
-  branch=${branch%%#*}; branch=$(echo "$branch" | xargs)
-  [ -n "$branch" ] || continue
+# Each line is "branch | one-line summary". The summary becomes the body of the
+# merge commit, which the release workflow turns into the release notes.
+while IFS= read -r line; do
+  line=${line#"${line%%[![:space:]]*}"}
+  case $line in ''|'#'*) continue ;; esac
+  branch=$(echo "${line%% | *}" | xargs); summary=""
+  [[ $line == *" | "* ]] && summary=${line#* | }
   echo "Merging $branch"
-  if ! git_w merge -q --no-ff -m "Merge $branch into nst-release" "origin/$branch" >/dev/null 2>&1; then
+  if ! git_w merge -q --no-ff -m "Merge $branch into nst-release" ${summary:+-m "$summary"} "origin/$branch" >/dev/null 2>&1; then
     # Upstream forces a __version__ bump on every PR, so branches often clash
     # on that one line. Keep what is already there; the version is set at the end.
     conflicted=$(git_w diff --name-only --diff-filter=U)
