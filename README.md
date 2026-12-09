@@ -1,6 +1,6 @@
 # pyopia-nst
 
-pyopia-nst is the Nimmo Smith Technologies build of [PyOPIA](https://github.com/SINTEF/pyopia), the Python Ocean Particle Image Analysis toolbox. It carries features and optimisations meant for pyopia-web and pyopia-gui that are still waiting for review upstream. Work that proves itself here goes back to SINTEF/pyopia as pull requests, and this fork is rebased onto each new upstream state.
+pyopia-nst is the Nimmo Smith Technologies build of [PyOPIA](https://github.com/SINTEF/pyopia), the Python Ocean Particle Image Analysis toolbox. It carries changes made for pyopia-web and pyopia-gui that have not been accepted upstream. The intention is that work that proves itself here is offered back to SINTEF/pyopia as pull requests, and this fork is rebased onto each new upstream state.
 
 The code is under the same BSD-3-Clause licence as upstream. Documentation for PyOPIA itself is at https://pyopia.readthedocs.io.
 
@@ -10,13 +10,13 @@ The package is called `pyopia-nst` and the import name stays `pyopia`. Versions 
 
 pyopia-nst and the upstream `pyopia` distribution install the same files, so they cannot share an environment. Importing `pyopia` raises an error if both are present. Packaging tools cannot enforce this on their own, so one has to be uninstalled before the other is installed.
 
-Each release has a wheel attached and a container image:
+Each release has a wheel and sdist attached and a container image. The wheel needs Python 3.12 and is not published on PyPI: download it from the release page and install it with `pip`.
 
 ```bash
-docker run --rm ghcr.io/nimmo-smith-technologies/pyopia-nst:2.19.0.1 --help
+docker run --rm ghcr.io/nimmo-smith-technologies/pyopia-nst:latest --help
 ```
 
-The image behaves like the upstream one (see the Docker section of the upstream README); only the image name differs.
+Use a version tag instead of `latest` to pin a build. The image is multi-arch (linux/amd64 and linux/arm64) and is CPU-only: it carries the CPU build of torch and no CUDA, so it does not use a GPU. Otherwise it is used like the upstream one (see the Docker section of the upstream README), with the NST changes listed in each release's notes. The arm64 image is built on native arm64 runners but has not been run on Apple hardware.
 
 ## Branch model
 
