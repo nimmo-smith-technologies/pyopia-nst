@@ -99,19 +99,25 @@ def load_image(filename):
 class Load():
     '''PyOpia pipline-compatible class for loading a single holo image
 
+    The timestamp is taken from the first of these that works:
+
+    - the LISST-HOLO information stored in the file (:func:`read_lisst_holo_info`)
+    - the unix_ts field in the ImageDescription of a TIFF file (:func:`read_tiff_timestamp`)
+    - the file name, after ignoring `prefix_chars` characters
+
     Parameters
     ----------
     filename : string
-        hologram filename (.pgm)
+        hologram filename (.pgm, .tiff)
 
     prefix_chars : int, optional
-        number of characters to ignore at start of filename when parsing timestamp,
+        number of characters to ignore at start of filename when parsing timestamp from the file name,
         by default 1 (e.g. to ignore 'D' in 'D20221101T120000.pgm')
 
     Returns
     -------
     timestamp : pandas.Timestamp
-        timestamp from filename
+        timestamp from the file or its name
     imraw : np.array
         hologram
     '''
@@ -124,7 +130,10 @@ class Load():
         try:
             timestamp = read_lisst_holo_info(data['filename'])
         except ValueError:
-            timestamp = pd.to_datetime(os.path.splitext(os.path.basename(data['filename']))[0][self.prefix_chars:])
+            try:
+                timestamp = read_tiff_timestamp(data['filename'])
+            except ValueError:
+                timestamp = pd.to_datetime(os.path.splitext(os.path.basename(data['filename']))[0][self.prefix_chars:])
         im = load_image(data['filename'])
         data['timestamp'] = timestamp
         data['imraw'] = im
@@ -757,21 +766,85 @@ def read_lisst_holo_info(filename):
     -------
     timestamp : timestamp
         timestamp
-    '''
-    f = open(filename, 'rb')
-    assert f.readline().decode('ascii').strip() == 'P5'
-    (width, height, bitdepth) = [int(i) for i in f.readline().split()]
-    assert bitdepth <= 255
-    f.seek(width * height, 1)
 
-    timestamp = (pd.to_datetime(struct.unpack('i', f.read(4)), unit='s'))
+    Raises
+    ------
+    ValueError
+        if the file is not a LISST-HOLO hologram (a PGM with P5 header)
+    '''
+    with open(filename, 'rb') as f:
+        if f.readline().decode('ascii').strip() != 'P5':
+            raise ValueError(f'{filename} is not a P5 PGM file')
+        (width, height, bitdepth) = [int(i) for i in f.readline().split()]
+        assert bitdepth <= 255
+        f.seek(width * height, 1)
+
+        timestamp = (pd.to_datetime(struct.unpack('i', f.read(4)), unit='s'))
     filenum = filename.rsplit('-', 1)[-1]
     filenum = int(filenum.rsplit('.', 1)[0])
     timestamp = timestamp + timedelta(microseconds=filenum)
     timestamp = timestamp[0]
-    f.close()
 
     return timestamp
+
+
+TIFF_IMAGE_DESCRIPTION = 270
+
+
+def read_tiff_timestamp(filename):
+    '''reads the recording time from the ImageDescription of a TIFF file, without reading the image
+
+    The ImageDescription (TIFF tag 270) is expected to be a string of key=value pairs separated by ';',
+    e.g. 'seq=0;unix_ts=1796649384.970600;rate_hz=1', where unix_ts is the time of recording in
+    seconds since 1970-01-01 UTC. Other keys are ignored.
+
+    Parameters
+    ----------
+    filename : string
+        filename to read
+
+    Returns
+    -------
+    timestamp : pandas.Timestamp
+        time of recording, UTC, without a time zone, to the nearest microsecond
+
+    Raises
+    ------
+    ValueError
+        if the file is not a (classic) TIFF, has no ImageDescription, or the description has no unix_ts
+        that is a finite number
+    '''
+    try:
+        with open(filename, 'rb') as f:
+            header = f.read(8)
+            if header[:2] not in (b'II', b'MM') or len(header) < 8:
+                raise ValueError(f'{filename} is not a TIFF file')
+            e = '<' if header[:2] == b'II' else '>'
+            if struct.unpack(e + 'H', header[2:4])[0] != 42:
+                raise ValueError(f'{filename} is not a classic TIFF file')
+            f.seek(struct.unpack(e + 'I', header[4:8])[0])
+            n_entries = struct.unpack(e + 'H', f.read(2))[0]
+            for entry in range(n_entries):
+                tag, field_type, count, value = struct.unpack(e + 'HHI4s', f.read(12))
+                if tag != TIFF_IMAGE_DESCRIPTION:
+                    continue
+                if field_type != 2:
+                    raise ValueError(f'ImageDescription in {filename} is not text')
+                if count > 4:
+                    f.seek(struct.unpack(e + 'I', value)[0])
+                    value = f.read(count)
+                description = value[:count].decode('ascii', errors='replace')
+                break
+            else:
+                raise ValueError(f'{filename} has no ImageDescription')
+    except struct.error as error:
+        raise ValueError(f'{filename} is not a readable TIFF file') from error
+
+    fields = dict(pair.partition('=')[::2] for pair in description.rstrip('\0').split(';'))
+    unix_ts = float(fields.get('unix_ts', 'nan'))
+    if not np.isfinite(unix_ts):
+        raise ValueError(f'ImageDescription of {filename} has no numeric unix_ts')
+    return pd.to_datetime(round(unix_ts * 1e6), unit='us')
 
 
 def generate_config(raw_files: str, model_path: str, outfolder: str, output_prefix: str):
