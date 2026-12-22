@@ -2,6 +2,7 @@
 Tests for pyopia.instrument.holo focus-depth bookkeeping, using small synthetic stacks.
 '''
 
+import struct
 from types import SimpleNamespace
 
 import numpy as np
@@ -184,3 +185,69 @@ def test_mergestats_reports_the_depth_of_the_focus_plane():
     z = holo.MergeStats()(data)['stats']['z'].iloc[0]
 
     assert z == 2.0  # plane index 4 of 0, 0.5, 1.0, ...
+
+
+def write_tiff(path, description=None, big_endian=False, width=4, height=3):
+    '''write a small uncompressed 8-bit grey classic TIFF, with the given ImageDescription if any'''
+    e = '>' if big_endian else '<'
+    pixels = bytes(range(width * height))
+    text = description.encode('ascii') + b'\0' if description is not None else b''
+    entries = [(256, 3, 1, width), (257, 3, 1, height), (258, 3, 1, 8), (259, 3, 1, 1), (262, 3, 1, 1)]
+    n_entries = len(entries) + (description is not None) + 4
+    data_start = 8 + 2 + 12 * n_entries + 4
+    if description is not None:
+        entries.append((270, 2, len(text), data_start + len(pixels)))
+    entries += [(273, 4, 1, data_start), (277, 3, 1, 1), (278, 3, 1, height), (279, 4, 1, len(pixels))]
+    ifd = struct.pack(e + 'H', len(entries))
+    for tag, field_type, count, value in sorted(entries):
+        # a SHORT value is left-justified in the four value bytes
+        ifd += struct.pack(e + 'HHI', tag, field_type, count) + (
+            struct.pack(e + 'H2x', value) if field_type == 3 else struct.pack(e + 'I', value))
+    ifd += struct.pack(e + 'I', 0)
+    with open(path, 'wb') as f:
+        f.write((b'MM' if big_endian else b'II') + struct.pack(e + 'HI', 42, 8) + ifd + pixels + text)
+    return str(path)
+
+
+@pytest.mark.parametrize('big_endian', [False, True])
+def test_read_tiff_timestamp_gives_unix_ts_from_the_image_description(tmp_path, big_endian):
+    description = 'seq=0;unix_ts=1796649384.970600;rate_hz=1;note=a=b;'
+    timestamp = holo.read_tiff_timestamp(write_tiff(tmp_path / 'a.tiff', description, big_endian))
+    assert timestamp == pd.Timestamp('2026-12-07T13:16:24.970600')
+    assert timestamp.tzinfo is None
+
+
+@pytest.mark.parametrize('description', [None, 'seq=0;rate_hz=1', 'unix_ts=soon', 'unix_ts=', 'unix_ts=nan', ''])
+def test_read_tiff_timestamp_rejects_a_tiff_without_a_usable_unix_ts(tmp_path, description):
+    with pytest.raises(ValueError):
+        holo.read_tiff_timestamp(write_tiff(tmp_path / 'a.tiff', description))
+
+
+def test_read_tiff_timestamp_rejects_files_that_are_not_tiffs(tmp_path):
+    pgm = tmp_path / 'a.pgm'
+    pgm.write_bytes(b'P5\n4 3 255\n' + bytes(12) + struct.pack('i', 1796649384))
+    empty = tmp_path / 'empty.tiff'
+    empty.write_bytes(b'')
+    truncated = tmp_path / 'truncated.tiff'
+    truncated.write_bytes(open(write_tiff(tmp_path / 'a.tiff', 'unix_ts=1'), 'rb').read()[:20])
+    for path in (pgm, empty, truncated):
+        with pytest.raises(ValueError):
+            holo.read_tiff_timestamp(str(path))
+
+
+def test_load_prefers_the_time_in_a_tiff_to_the_file_name(tmp_path):
+    filename = write_tiff(tmp_path / 'frame_20200101T000000_000ms_000001.tiff', 'unix_ts=1796649384.970600')
+    data = holo.Load()({'filename': filename})
+    assert data['timestamp'] == pd.Timestamp('2026-12-07T13:16:24.970600')
+    assert data['imraw'].shape == (3, 4)
+
+
+def test_load_falls_back_to_the_file_name_without_an_embedded_time(tmp_path):
+    filename = write_tiff(tmp_path / 'D20261207T131624.tiff', 'seq=0')
+    assert holo.Load()({'filename': filename})['timestamp'] == pd.Timestamp('2026-12-07T13:16:24')
+
+
+def test_load_still_reads_the_lisst_holo_time_from_a_pgm(tmp_path):
+    filename = tmp_path / 'holo-123.pgm'
+    filename.write_bytes(b'P5\n4 3 255\n' + bytes(12) + struct.pack('i', 1796649384))
+    assert holo.Load()({'filename': str(filename)})['timestamp'] == pd.Timestamp('2026-12-07T13:16:24.000123')
