@@ -10,6 +10,7 @@ import pytest
 from skimage.filters import sobel
 
 import pyopia.instrument.holo as holo
+import pyopia.process
 
 
 def stack_with_particle_at_plane(plane, n_planes=11):
@@ -169,6 +170,32 @@ def test_find_focus_sobel_does_not_depend_on_the_chunk_size(monkeypatch, increas
 
     assert ifocus_single == ifocus_chunked == 4
     assert np.array_equal(im_single, im_chunked)
+
+
+def test_find_focus_sobel_chooses_the_plane_by_edges_and_returns_the_intensity():
+    im_stack = np.random.default_rng(1).random((9, 40, 50)) * 0.1
+    im_stack[4, 10:30, 10:30] += 0.8
+    bbox = (5, 5, 35, 45)
+
+    im_focus, ifocus = holo.find_focus_sobel(im_stack, bbox, False)
+
+    roi = im_stack[:, 5:35, 5:45]
+    assert ifocus == np.argmax(np.sum(holo.sobel_stack(roi), axis=(1, 2))) == 4
+    assert np.array_equal(im_focus, roi[4])
+
+
+def test_particle_focussed_with_sobel_is_sized_by_its_intensity_not_its_edges():
+    im_stack = stack_with_particle_at_plane(5)
+    im_stack[5, 16:24, 16:24] = 0.9  # a bright core in a dimmer rim, so that the plane has edges inside the particle's box
+    im_stack[5, 18:22, 18:22] = 1.0
+    sizes = {}
+    for focus_function in ['find_focus_imax', 'find_focus_sobel']:
+        focus = holo.Focus(stacksummary_function='max_map', threshold=0.97, focus_function=focus_function)
+        im_focussed = focus({'im_stack': im_stack})['im_focussed']
+        regions = pyopia.process.measure_particles(pyopia.process.segment(im_focussed, 0.5))
+        assert len(regions) == 1
+        sizes[focus_function] = regions[0].area
+    assert sizes['find_focus_sobel'] == sizes['find_focus_imax'] == 8 * 8
 
 
 def test_mergestats_reports_the_depth_of_the_focus_plane():
