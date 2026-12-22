@@ -1,6 +1,10 @@
 '''
 Background correction module (inherited from PySilCam)
 '''
+import importlib
+import logging
+from glob import glob
+
 import numpy as np
 
 
@@ -395,6 +399,128 @@ class CorrectBackgroundAccurate():
                 data['bgstack'], data['imbg'] = shift_bgstack_fast(data['bgstack'],
                                                                    data['imbg'],
                                                                    data[self.image_source])
+        return data
+
+
+def nearest_either_side(index, n_files):
+    '''
+    Positions of the other files in a list, nearest first, alternating before and after `index`
+
+    Parameters
+    -----------
+    index : int
+        position of the image in the list
+    n_files : int
+        number of files in the list
+
+    Yields
+    ------
+    int
+        positions of the other files, nearest first. Only the side that exists is used at the start and end of the list.
+    '''
+    for distance in range(1, n_files):
+        for j in (index - distance, index + distance):
+            if 0 <= j < n_files:
+                yield j
+
+
+class CorrectBackgroundCentred():
+    '''
+    :class:`pyopia.pipeline` compatible class that builds the background of each image from the files nearest to it in
+    the sorted file list, alternating before and after it, with only the side that exists at the start and end of the list.
+
+    The image itself is not in its background, and every image is corrected (none is skipped). The file list is the sorted
+    glob of `general.raw_files`, and the neighbours are loaded with `load_function`. Images are expected in list order, so
+    that each file is loaded about once. Use one process: files processed by separate chunks are loaded again, and chunking
+    adds extra background files to each chunk.
+
+    Required keys in :class:`pyopia.pipeline.Data`:
+        - :attr:`pyopia.pipeline.Data.imraw`
+        - :attr:`pyopia.pipeline.Data.filename`
+        - :attr:`pyopia.pipeline.Data.raw_files`
+
+    Parameters
+    ----------
+    load_function : str or callable
+        function that takes a filename and returns an image, for example 'pyopia.instrument.holo.load_image'
+    average_window : int
+        number of neighbouring images to build the background from (default 5)
+    image_source: (str, optional)
+        The key in Pipeline.data of the image to be background corrected. Defaults to 'imraw'
+    divide_bg : (bool)
+        If True, it performs background correction by dividing the raw image by the background. Default to False.
+
+    Returns
+    -------
+    data : :class:`pyopia.pipeline.Data`
+        containing :attr:`pyopia.pipeline.Data.im_corrected` and :attr:`pyopia.pipeline.Data.imbg`
+
+    Examples
+    --------
+    .. code-block:: toml
+
+        [steps.correctbackground]
+        pipeline_class = 'pyopia.background.CorrectBackgroundCentred'
+        load_function = 'pyopia.instrument.holo.load_image'
+        average_window = 5
+
+    Notes
+    -----
+    8-bit images are kept as 8-bit frames, as in :class:`CorrectBackgroundAccurate`. The file list and the loaded neighbours
+    are kept in `bgcentred` in the pipeline data between images.
+    '''
+
+    def __init__(self, load_function, average_window=5, image_source='imraw', divide_bg=False):
+        if isinstance(load_function, str):
+            module, name = load_function.rsplit('.', 1)
+            load_function = getattr(importlib.import_module(module), name)
+        self.load_function = load_function
+        self.average_window = average_window
+        self.image_source = image_source
+        self.divide_bg = divide_bg
+
+    def neighbour(self, state, position):
+        cache = state['cache']
+        if position not in cache:
+            try:
+                im = self.load_function(state['files'][position])
+                frame = to_uint8_frame(im)
+                cache[position] = im if frame is None else frame
+            except Exception as e:  # noqa: BLE001 - an unreadable neighbour is left out of the background
+                logging.warning(f"Not used in the background: {state['files'][position]}: {type(e).__name__}: {e}")
+                cache[position] = None
+        return cache[position]
+
+    def __call__(self, data):
+        # The pipeline makes a new step object for every image, so what is kept between images is kept in the data
+        if 'bgcentred' not in data:
+            files = sorted(glob(data['raw_files']))
+            data['bgcentred'] = {'files': files, 'position': {f: i for i, f in enumerate(files)}, 'cache': {}}
+        state = data['bgcentred']
+        if data['filename'] not in state['position']:
+            raise ValueError(f"{data['filename']} is not in the file list of general.raw_files")
+        index = state['position'][data['filename']]
+
+        window = []
+        for j in nearest_either_side(index, len(state['files'])):
+            frame = self.neighbour(state, j)
+            if frame is not None:
+                window.append(frame)
+                if len(window) == self.average_window:
+                    break
+        if not window:
+            raise ValueError('CorrectBackgroundCentred found no readable neighbouring image')
+        for j in [j for j in state['cache'] if j < index - self.average_window]:
+            del state['cache'][j]  # no later image needs it
+
+        if all(f.dtype == np.uint8 for f in window):
+            total = np.zeros(window[0].shape, dtype=np.uint32)
+            for f in window:
+                total += f
+            data['imbg'] = total / (255.0 * len(window))
+        else:
+            data['imbg'] = np.mean([f / 255 if f.dtype == np.uint8 else f for f in window], axis=0)
+        data['im_corrected'] = correct_im_accurate(data['imbg'], data[self.image_source], divide_bg=self.divide_bg)
         return data
 
 
